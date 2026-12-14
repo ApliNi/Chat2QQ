@@ -1,18 +1,20 @@
 
+# OneBot 12 正向 WebSocket 连接配置 (实现端如 qq2one)
 OneBot:
   # 连接配置
-  host: "ws://127.0.0.1:3003"
-  token: "xxx"
+  host: "ws://127.0.0.1:30030"
+  token: ""
   # 断开连接时自动重连等待时间 (秒)
   retry-time: 10
 
 # 游戏内配置
 # QQ -> MC 的消息
 general:
-  # 转发哪些QQ群的消息
+  # 转发哪些QQ群的消息, group_id 为 qq2one 输出的群 openid
+  # 可在群内发送 /qq2one_get_group_openid 获取
   group-ids:
-    - 1000000
-    - 1000001
+    - 'GROUP_OPENID_1'
+    - 'GROUP_OPENID_2'
 
   # 群聊天前缀 (聊天需要带有指定前缀才能发送到服务器)
   requite-special-word-prefix:
@@ -20,34 +22,25 @@ general:
     prefix:
       - '#'
 
-  # 当群名片不存在时是否尝试获取昵称
-  use-nick-if-namecard-null: true
-
   # QQ群消息广播到游戏内聊天的格式 格式化代码: §
   # %groupname% - 群名称
-  # %groupid% - 群号
   # %nick% - 发送者群名片
   # %regex_nick% - 使用正则匹配到的名称, 需要开启 aplini.cleanup-name 模块
-  # %qq% - 发送者QQ号
   # %message% - 消息内容, 支持预处理模块 aplini.pretreatment
   # %_reply_% - 如果是回复消息..., 配置在 aplini.reply-message 模块
   in-game-chat-format: '§f[§7%nick%§r§f] %_reply_%§7%message%'
   # 为每个群使用不同的格式, 如果没有则使用上方的 in-game-chat-format
   special:
-    1000000: '§f[§7主群 %nick%§r§f] %_reply_%§7%message%'
-    1000001: '§7[外群 %nick%] %_reply_%%message%'
+    'GROUP_OPENID_1': '§f[§7主群 %nick%§r§f] %_reply_%§7%message%'
+    'GROUP_OPENID_2': '§7[外群 %nick%] %_reply_%%message%'
 
 # 机器人配置
 # MC -> QQ 的消息
 bot:
-  # 使用哪些QQ号处理消息
-  # 只能添加一个
-  bot-accounts:
-    - 2000000
-
-  # 将消息转发到那些QQ群
+  # 将消息转发到那些QQ群, group_id 为 qq2one 输出的群 openid
+  # 可在群内发送 /qq2one_get_group_openid 获取
   group-ids:
-    - 1000000
+    - 'GROUP_OPENID_1'
 
   # 玩家在以下世界中聊天才会被转发
   available-worlds:
@@ -85,9 +78,9 @@ bot:
 # 黑名单, 可用于添加其他QQ机器人
 # 优先级大于上方配置
 blacklist:
-  # 不转发以下QQ号的聊天消息
+  # 不转发以下用户的聊天消息, 填写 user_id (openid 或 QQ 号字符串)
   qq:
-  #- 2000001
+  #- '2000001'
 
   # 不转发以下玩家名的聊天消息
   player:
@@ -107,7 +100,7 @@ aplini:
     enabled: false
     # 启用的 QQ群
     qq-group:
-      - 1000001
+      - 'GROUP_OPENID_2'
 
     # 指令前缀, 可以是多个字符, 比如 "~$"
     command-prefix: '/'
@@ -163,11 +156,18 @@ aplini:
     regex: '([a-zA-Z0-9_]{3,16})'
     # 如果匹配不到, 则使用以下字符串
     # %nick% - 群名片
-    # %qq% - qq号
     not-captured: '%nick%'
 
 
   ## 3
+  # QQ 表情在游戏内的文本格式
+  face:
+    # 解析出表情名时使用, {name} 会替换为表情名
+    named: '[表情:{name}]'
+    # 无法解析表情名时使用
+    unknown: '[表情]'
+
+  ## 4
   # 预处理 %message% 中的消息
   pretreatment:
     enabled: true
@@ -210,7 +210,7 @@ aplini:
       #  send: false
 
 
-  ## 3.1
+  ## 4.1
   # 按行预处理指令返回消息, 用于处理返回到QQ群的消息
   pretreatment-command-message:
     enabled: true
@@ -225,13 +225,11 @@ aplini:
       #  to_regular: '第 $1 页,  使用 /co page <页码> 翻页'
 
 
-  ## 3.2
+  ## 4.2
   # 按多行文本预处理指令返回消息
   # 可使用占位符:
   #   - %command% :: 用户运行的指令原文(不带斜杠/前缀)
   #   - %time% :: 指令运行耗时
-  #   - %qq% :: 执行指令的qq号
-  #   - %group% :: 执行指令的群号
   pretreatment-command-message-all:
     enabled: false
     enabled-placeholder: false # 关闭占位符可提高性能
@@ -242,7 +240,7 @@ aplini:
       #  to_regular: '$1\n  - 运行耗时: %time%ms'
 
 
-  ## 4
+  ## 5
   # 预设的格式调整功能
   other-format-presets:
     # 是否删除 %message% 消息 中的格式化字符
@@ -273,29 +271,21 @@ aplini:
     message-to-log: true
 
 
-  ## 5
+  ## 6
   # 引用回复
   # 添加变量: %_reply_%
-  # 如果是回复消息, 则为变量赋值并为消息添加悬浮文本框用于显示内容. 可以将鼠标悬停在消息上查看回复的内容
+  # 官方事件提供被引用内容, 不提供被引用者
   reply-message:
-    # 可用变量:
-    # %qq% - 被回复的消息的发送者QQ号
-    # %c_name% - 群名片 - 需要开启 aplini.format-qq-id
-    var: '§f[§7回复 @%c_name%§f] '
-
-    # 可用变量:
+    # 引用消息的标记
+    var: '§f[§7引用§f] '
+    # 鼠标悬浮在消息上显示的内容
     # %_/n_% - 换行
-    # %qq% - 被回复的消息的发送者QQ号
-    # %c_name% - 群名片 - 需要开启 aplini.format-qq-id
-    # %message% - 回复内容
+    # %message% - 被引用内容
     # %main_message% - 当前消息内容
-    message: '§f[§7引用 @%c_name%§f]%_/n_%§7%message%§r%_/n_%%_/n_%§f——%main_message%'
-
-    # 删除重复@ :: 如果引用回复对象等于消息开头的@对象, 则删除消息开头的 @
-    del-duplicates-at: true
+    message: '§f[§7引用§f]%_/n_%§7%message%'
 
 
-  ## 6
+  ## 7
   # 发送消息的指令
   # /qchat <消息> - 使用此指令
   qchat:
@@ -303,7 +293,7 @@ aplini:
     use-general-group-ids: true
     # 消息转发到哪些群, 需要 use-general-group-ids: false
     group-ids:
-      - 1000000
+      - 'GROUP_OPENID_1'
     # 如果是玩家使用指令
     player:
       # 转发到QQ群的格式
@@ -320,39 +310,7 @@ aplini:
       qq-format: '%message%'
 
 
-  ## 7
-  # [前置] 群成员信息缓存
-  player-cache:
-    enabled: true
-    # 在玩家群名片修改时更新缓存
-    auto-update: true
-    # 在玩家发送消息时更新缓存
-    auto-update-form-msg: true
-    # 群名片修改时发出日志
-    auto-update-log: true
-    # 使用上方 general.group-ids 中配置的群
-    use-general-group-ids: true
-    # 缓存哪些群, 需要 use-general-group-ids: false
-    group-ids:
-      - 1000000
-
-
   ## 8
-  # 将 %message% 中的 @qqID 替换为 @名称
-  # 需要开启前置: aplini.player-cache
-  format-qq-id:
-    enabled: true
-    # 用于匹配 @qqID 的正则
-    regular: '(@[0-9]{5,11})'
-    # 格式
-    # %qq% - qq号
-    # %name% - 名称
-    format: '§f[§7@%name%§f]§7'
-    # 一条消息最多匹配几次, 防止刷屏浪费性能
-    max-cycles-num: 10
-
-
-  ## 9
   # 事件任务
   event-func:
     # enable 修改后需要重启服务器
@@ -361,33 +319,30 @@ aplini:
     use-general-group-ids: true
     # 启用在哪些群, 需要 use-general-group-ids: false
     group-ids:
-      - 1000000
+      - 'GROUP_OPENID_1'
 
     # 每个事件可用的任务不同, 这里列出了所有任务的使用方法:
       # - command: 'command' - 发送指令
 
       # - message-text: '消息' - 向事件来源发送消息, 群 或 好友/私聊
 
-      # - message-group: 1000000 - 向指定群发送消息
+      # - message-group: 'GROUP_OPENID_1' - 向指定群发送消息
       #   message-text: '消息'
 
-      # - message-friend: 2000003 - 向指定好友发送消息
-      #   message-text: '消息'
-
-    MiraiMemberJoinEvent: # 群成员加入
+    group_member_increase: # 群成员加入
       # 可使用: command, message-text, message-group
       # 一个事件中可添加多个相同或不相同的任务, 就像这样:
       #- message-text: '欢迎'
       #- command: 'tps'
       #- command: 'mspt'
-      #- message-group: 1000000
+      #- message-group: 'GROUP_OPENID_1'
       #  message-text: '消息'
 
-    MiraiMemberLeaveEvent: # 成员退出
+    group_member_decrease: # 成员退出
       # 可使用: command, message-text, message-group
 
 
-  ## 10
+  ## 9
   # 自动回复
   # 当QQ群中的消息匹配时发送自定义消息
   auto-response:
@@ -396,7 +351,7 @@ aplini:
     use-general-group-ids: true
     # 回复哪些群的消息, 需要 use-general-group-ids: false
     group-ids:
-      - 1000000
+      - 'GROUP_OPENID_1'
     # 为此功能启用PAPI, 需要安装PAPI插件
     enable-papi: false
 
@@ -432,8 +387,8 @@ aplini:
         \n    - #list - 显示在线玩家列表
         \n    - #tps - 显示服务器TPS'
 
-      # @一个QQ号时发送消息
-      - contain: '@2000000'
+      # @一个用户时发送消息, 匹配渲染后的群名片
+      - contain: '@群名片'
         send: 'OwO'
 
 

@@ -2,32 +2,28 @@ package io.github.aplini.chat2qq.onebot.event;
 
 import org.bukkit.event.Event;
 import org.bukkit.event.HandlerList;
-import org.jetbrains.annotations.Nullable;
 
 /**
- * OneBot v11 群消息事件 (message/group)
- * 兼容原 MiraiMC 的 MiraiGroupMessageEvent 字段
+ * OneBot 12 群消息事件 (message/group)
  */
 public class OneBotGroupMessageEvent extends Event {
     private static final HandlerList handlers = new HandlerList();
 
-    private final long botID;
-    private final long groupID;
-    private final long senderID;
+    private final String botID;
+    private final String groupID;
+    private final String senderID;
     private final String senderName;
     private final String senderNameCard;
     private final int senderPermission;   // member=0, admin=1, owner=2
     private final String message;
     private final String groupName;
-    @Nullable
-    private final String quoteReplyMessage;
-    private final long quoteReplySenderID;
+    private final boolean quoted;
+    private final String quoteMessage;
 
     public OneBotGroupMessageEvent(
-            long botID, long groupID, long senderID,
+            String botID, String groupID, String senderID,
             String senderName, String senderNameCard, int senderPermission,
-            String message, String groupName,
-            @Nullable String quoteReplyMessage, long quoteReplySenderID
+            String message, String groupName, boolean quoted, String quoteMessage
     ) {
         this.botID = botID;
         this.groupID = groupID;
@@ -37,8 +33,8 @@ public class OneBotGroupMessageEvent extends Event {
         this.senderPermission = senderPermission;
         this.message = message;
         this.groupName = groupName;
-        this.quoteReplyMessage = quoteReplyMessage;
-        this.quoteReplySenderID = quoteReplySenderID;
+        this.quoted = quoted;
+        this.quoteMessage = quoteMessage;
     }
 
     public static HandlerList getHandlerList() {
@@ -50,27 +46,27 @@ public class OneBotGroupMessageEvent extends Event {
         return handlers;
     }
 
-    /** 机器人 QQ 号 */
-    public long getBotID() {
+    /** 机器人 ID (self.user_id) */
+    public String getBotID() {
         return botID;
     }
 
     /** 群号 */
-    public long getGroupID() {
+    public String getGroupID() {
         return groupID;
     }
 
-    /** 发送者 QQ 号 */
-    public long getSenderID() {
+    /** 发送者 ID (user_id) */
+    public String getSenderID() {
         return senderID;
     }
 
-    /** 发送者昵称 */
+    /** 发送者昵称 (qq.nickname) */
     public String getSenderName() {
         return senderName;
     }
 
-    /** 发送者群名片 */
+    /** 发送者群名片 (qq.card) */
     public String getSenderNameCard() {
         return senderNameCard;
     }
@@ -83,24 +79,23 @@ public class OneBotGroupMessageEvent extends Event {
         return senderPermission;
     }
 
-    /** 消息内容 (由 message 段数组拼接, 无段数组时回落 raw_message) */
+    /** 消息内容 (由消息段数组渲染, 无段数组时使用 alt_message) */
     public String getMessage() {
         return message;
     }
 
-    /** 群名称 (OneBot v11 标准事件不包含此字段, 可能为空) */
+    /** 群名称 (来自 get_group_info, 可能为空) */
     public String getGroupName() {
         return groupName;
     }
 
-    /** 被回复消息的内容 (仅当消息为回复时存在, 否则为空字符串) */
-    @Nullable
-    public String getQuoteReplyMessage() {
-        return quoteReplyMessage;
+    /** 是否为引用回复消息 (qq.quoted) */
+    public boolean isQuoted() {
+        return quoted;
     }
 
-    /** 被回复消息的发送者 QQ (仅当消息为回复时存在, 否则为 0) */
-    public long getQuoteReplySenderID() {
-        return quoteReplySenderID;
+    /** 被引用的原消息内容 (qq.quote_content, 可能为空, 官方事件不提供被引用者) */
+    public String getQuoteMessage() {
+        return quoteMessage;
     }
 }

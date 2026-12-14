@@ -4,17 +4,16 @@ import org.bukkit.event.Event;
 import org.bukkit.event.HandlerList;
 
 /**
- * OneBot 群成员加入事件 (notice/group_increase)
- * 兼容原 MiraiMC 的 MiraiMemberJoinEvent
+ * OneBot 12 群成员加入事件 (notice/group_member_increase)
  */
 public class OneBotMemberJoinEvent extends Event {
     private static final HandlerList handlers = new HandlerList();
 
-    private final long botID;
-    private final long groupID;
-    private final long memberID;
+    private final String botID;
+    private final String groupID;
+    private final String memberID;
 
-    public OneBotMemberJoinEvent(long botID, long groupID, long memberID) {
+    public OneBotMemberJoinEvent(String botID, String groupID, String memberID) {
         this.botID = botID;
         this.groupID = groupID;
         this.memberID = memberID;
@@ -29,18 +28,18 @@ public class OneBotMemberJoinEvent extends Event {
         return handlers;
     }
 
-    /** 机器人 QQ 号 */
-    public long getBotID() {
+    /** 机器人 ID (self.user_id) */
+    public String getBotID() {
         return botID;
     }
 
     /** 群号 */
-    public long getGroupID() {
+    public String getGroupID() {
         return groupID;
     }
 
-    /** 新成员 QQ 号 */
-    public long getMemberID() {
+    /** 新成员 ID */
+    public String getMemberID() {
         return memberID;
     }
 }

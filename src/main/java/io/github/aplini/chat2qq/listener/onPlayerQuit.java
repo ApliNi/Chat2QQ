@@ -24,8 +24,8 @@ public class onPlayerQuit implements Listener {
         if(plugin.getConfig().getBoolean("bot.send-player-join-quit-message",false) && !e.getPlayer().hasPermission("chat2qq.quit.silent") && !cache.contains(e.getPlayer())){
             CompletableFuture.runAsync(() -> {
                 String message = plugin.getConfig().getString("bot.player-quit-message", "player Quit").replace("%player%", e.getPlayer().getName());
-                plugin.getConfig().getLongList("bot.bot-accounts").forEach(bot -> plugin.getConfig().getLongList("general.group-ids").forEach(group -> {
-                    sendToGroup(plugin, group, message);
+                plugin.getConfig().getStringList("general.group-ids").forEach(group -> {
+                    sendToGroup(group, message);
                     int interval = plugin.getConfig().getInt("bot.player-join-quit-message-interval");
                     if (interval > 0) {
                         cache.add(e.getPlayer());
@@ -38,7 +38,7 @@ public class onPlayerQuit implements Listener {
                             cache.remove(e.getPlayer());
                         });
                     }
-                }));
+                });
             });
         }
     }

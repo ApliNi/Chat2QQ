@@ -6,7 +6,8 @@ import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.plugin.Plugin;
 
-import static io.github.aplini.chat2qq.utils.Util.*;
+import static io.github.aplini.chat2qq.utils.Util.cleanupName;
+import static io.github.aplini.chat2qq.utils.Util.pretreatment;
 
 public class renderGroupMessage {
 
@@ -31,15 +32,10 @@ public class renderGroupMessage {
 
 
     // 回复消息
+    // 官方事件提供被引用内容, 不提供被引用者
     public static String getReplyVar(Plugin plugin, OneBotGroupMessageEvent e) {
-        if(e.getQuoteReplyMessage() != null){
-            return plugin.getConfig().getString("aplini.reply-message.var", "[reply] ")
-                    .replace("%c_name%", cleanupName(
-                            plugin,
-                            getNameFromCache(plugin, e.getGroupID(), e.getQuoteReplySenderID(), String.valueOf(e.getQuoteReplySenderID())),
-                            e.getQuoteReplySenderID()))
-                    .replace("%qq%", String.valueOf(e.getQuoteReplySenderID()))
-                    .replace("%_/n_%", "\n");
+        if(e.isQuoted()){
+            return plugin.getConfig().getString("aplini.reply-message.var", "[引用] ");
         }
         return "";
     }
@@ -74,9 +70,9 @@ public class renderGroupMessage {
             }
         }
 
-        // 当群名片不存在时是否尝试获取昵称
+        // 优先使用群名片, 官方事件保证字段存在
         String name = e.getSenderNameCard();
-        if(name.equalsIgnoreCase("") && plugin.getConfig().getBoolean("general.use-nick-if-namecard-null",true)){
+        if(name.isEmpty()){
             name = e.getSenderName();
         }
         // 预设的格式调整功能. 是否删除 %nick% 群名片 中的格式化字符
@@ -88,15 +84,6 @@ public class renderGroupMessage {
         // 经过格式化后, 内容可见的消息
         message[2] = message[1];
 
-
-        // 引用回复
-        // 如果是回复消息, 则删除消息开头重复的 @qqID
-        if(e.getQuoteReplyMessage() != null && plugin.getConfig().getBoolean("aplini.reply-message.del-duplicates-at",true)){
-            String atField = "@"+ e.getQuoteReplySenderID();
-            if(message[2].startsWith(atField)){
-                message[2] = message[2].substring(atField.length());
-            }
-        }
 
         // 预处理
         message[2] = _renderMessage(plugin, message[2]);
@@ -137,12 +124,10 @@ public class renderGroupMessage {
         String message3 = message[3];
         message[3] = message2_config_path
                 .replace("%groupname%",e.getGroupName())
-                .replace("%groupid%",String.valueOf(e.getGroupID()))
-                .replace("%qq%",String.valueOf(e.getSenderID()))
                 .replace("%nick%",name)
-                .replace("%regex_nick%", cleanupName(plugin, name, e.getSenderID())) // aplini.cleanup-name
+                .replace("%regex_nick%", cleanupName(plugin, name)) // aplini.cleanup-name
                 .replace("%_reply_%", getReplyVar(plugin, e))
-                .replace("%message%", formatQQID(plugin, message3, e.getGroupID()));
+                .replace("%message%", message3);
 
         return message;
     }
@@ -161,18 +146,12 @@ public class renderGroupMessage {
             ));
         }
 
-        // 如果是回复消息
-        if(e.getQuoteReplyMessage() != null){
-            // 创建回复消息的悬浮文本
-            String replyMessage = plugin.getConfig().getString("aplini.reply-message.message", "[引用回复]")
-                    .replace("%c_name%", cleanupName(plugin,
-                            getNameFromCache(plugin, e.getGroupID(), e.getQuoteReplySenderID(), String.valueOf(e.getQuoteReplySenderID())),
-                            e.getQuoteReplySenderID()))
-                    .replace("%qq%", String.valueOf(e.getQuoteReplySenderID()))
+        // 引用回复的悬浮内容
+        if(e.isQuoted() && e.getQuoteMessage() != null && !e.getQuoteMessage().isEmpty()){
+            String replyMessage = plugin.getConfig().getString("aplini.reply-message.message", "§7%message%")
                     .replace("%_/n_%", "\n")
-                    .replace("%message%", formatQQID(plugin, _renderMessage(plugin, e.getQuoteReplyMessage()), e.getGroupID()))
-                    .replace("%main_message%", message[2]); // 跳过消息过长部分
-            // 设置悬浮文本
+                    .replace("%message%", _renderMessage(plugin, e.getQuoteMessage()))
+                    .replace("%main_message%", message[2]);
             formatText = formatText.hoverEvent(HoverEvent.showText(
                     LegacyComponentSerializer.legacySection().deserialize(replyMessage)
             ));

@@ -39,7 +39,7 @@ public class onGroupCommandMessage implements Listener {
             }
 
             // 是否为设置的QQ群
-            if (!plugin.getConfig().getLongList("aplini.run-command.qq-group").contains((Long) e.getGroupID())) {
+            if (!plugin.getConfig().getStringList("aplini.run-command.qq-group").contains(e.getGroupID())) {
                 return;
             }
 
@@ -68,11 +68,11 @@ public class onGroupCommandMessage implements Listener {
             boolean runOK = false;
 
 
-            // 遍历所有小于等于自己权限层级的组
+            // 从当前角色向下遍历权限组
             String[] roleNames = {"member", "admin", "owner"};
-            for (int permission_int = e.getSenderPermission(); permission_int >= 0; permission_int--) {
-                List<String> commands = getPermissionCommands(permission_int, roleNames);
-                if (commands == null) continue;
+            for (int i = e.getSenderPermission(); i >= 0; i--) {
+                List<String> commands = plugin.getConfig().getStringList("aplini.run-command.group." + roleNames[i]);
+                if (commands.isEmpty()) continue;
                 for (String list1 : commands) {
 
                     // 匹配指令：白名单条目作为命令前缀，词边界检查确保参数精确匹配
@@ -136,9 +136,7 @@ public class onGroupCommandMessage implements Listener {
                             if (plugin.getConfig().getBoolean("aplini.pretreatment-command-message-all.enabled-placeholder", false)) {
                                 text = text
                                         .replace("%command%", cmd)
-                                        .replace("%time%", String.valueOf(sleepTime))
-                                        .replace("%qq%", String.valueOf(e.getSenderID()))
-                                        .replace("%group%", String.valueOf(e.getGroupID()));
+                                        .replace("%time%", String.valueOf(sleepTime));
                             }
 
                             // 打印日志
@@ -147,7 +145,7 @@ public class onGroupCommandMessage implements Listener {
                             }
 
                             // 指令返回消息
-                            sendToGroup(plugin, e.getGroupID(), text);
+                            sendToGroup(e.getGroupID(), text);
 
                         } else {
 
@@ -155,7 +153,7 @@ public class onGroupCommandMessage implements Listener {
 
                             // "运行无返回指令"
                             if (!plugin.getConfig().getString("aplini.run-command.message-no-out", "").isEmpty()) {
-                                sendToGroup(plugin, e.getGroupID(), plugin.getConfig().getString("aplini.run-command.message-no-out", "message-no-out"));
+                                sendToGroup(e.getGroupID(), plugin.getConfig().getString("aplini.run-command.message-no-out", "message-no-out"));
                             }
                         }
 
@@ -170,27 +168,11 @@ public class onGroupCommandMessage implements Listener {
             // 指令没有运行成功 && 设置了未命中消息
             if (!runOK && !plugin.getConfig().getString("aplini.run-command.message-miss", "").isEmpty()) {
                 // 发送消息
-                sendToGroup(plugin, e.getGroupID(), plugin.getConfig().getString("aplini.run-command.message-miss"));
+                sendToGroup(e.getGroupID(), plugin.getConfig().getString("aplini.run-command.message-miss"));
             }
         });
     }
 
-
-    /**
-     * 根据权限层级获取指令白名单，优先读取新版原生角色名 key，无效时回退旧数值 key。
-     * @param level 0=member, 1=admin, 2=owner
-     * @param roleNames [member, admin, owner]
-     */
-    private List<String> getPermissionCommands(int level, String[] roleNames) {
-        if (level < 0 || level >= roleNames.length) return null;
-        String newKey = "aplini.run-command.group." + roleNames[level];
-        List<String> list = plugin.getConfig().getStringList(newKey);
-        if (!list.isEmpty()) {
-            return list;
-        }
-        String oldKey = "aplini.run-command.group.permission_" + level;
-        return plugin.getConfig().getStringList(oldKey);
-    }
 
     /**
      * 命令匹配：白名单条目作为命令前缀，词边界检查确保参数精确匹配。

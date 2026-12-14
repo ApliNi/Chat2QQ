@@ -6,9 +6,9 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import io.github.aplini.chat2qq.Chat2QQ;
 import io.github.aplini.chat2qq.onebot.event.OneBotGroupMessageEvent;
-import io.github.aplini.chat2qq.onebot.event.OneBotMemberCardChangeEvent;
 import io.github.aplini.chat2qq.onebot.event.OneBotMemberJoinEvent;
 import io.github.aplini.chat2qq.onebot.event.OneBotMemberLeaveEvent;
+import io.github.aplini.chat2qq.utils.FaceText;
 import org.bukkit.Bukkit;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
@@ -20,9 +20,10 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
+/**
+ * OneBot 12 正向 WebSocket 客户端
+ */
 public class OneBotClient extends WebSocketClient {
 
     public static volatile OneBotClient INSTANCE;
@@ -30,19 +31,12 @@ public class OneBotClient extends WebSocketClient {
 
     private final Gson gson = new Gson();
     private final ConcurrentHashMap<String, CompletableFuture<JsonObject>> pendingRequests = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<Long, String> groupNameCache = new ConcurrentHashMap<>();
-    private static final Pattern CQ_REPLY_ID_PATTERN = Pattern.compile("\\[CQ:reply,[^]]*id=([0-9]+)[^]]*]");
+    private final ConcurrentHashMap<String, String> groupNameCache = new ConcurrentHashMap<>();
 
     private Chat2QQ plugin;
     private String token;
     private int retrySeconds;
     private volatile boolean shouldReconnect = true;
-
-    // 无参构造，配合后续 connect() 调用
-    public OneBotClient() {
-        // WebSocketClient 要求构造时传入 URI，此处使用占位 URI，connect() 中会替换
-        super(getDummyURI());
-    }
 
     private OneBotClient(Chat2QQ plugin, URI uri, String token, int retrySeconds) {
         super(uri, createHeaders(token));
@@ -50,14 +44,6 @@ public class OneBotClient extends WebSocketClient {
         this.token = token;
         this.retrySeconds = Math.max(1, retrySeconds);
         this.shouldReconnect = true;
-    }
-
-    private static URI getDummyURI() {
-        try {
-            return new URI("ws://localhost");
-        } catch (URISyntaxException e) {
-            throw new RuntimeException(e);
-        }
     }
 
     private static Map<String, String> createHeaders(String token) {
@@ -69,13 +55,13 @@ public class OneBotClient extends WebSocketClient {
     }
 
     /**
-     * 连接 OneBot WebSocket 服务器
+     * 创建客户端并连接 OneBot 12 实现端
      * @param plugin       插件实例
      * @param host         WebSocket 地址，如 ws://127.0.0.1:3003
      * @param token        Authorization token (可为空)
      * @param retrySeconds 断线重连等待秒数
      */
-    public void connect(Chat2QQ plugin, String host, String token, int retrySeconds) {
+    public static void start(Chat2QQ plugin, String host, String token, int retrySeconds) {
         reconnectEnabled = true;
 
         URI uri;
@@ -103,6 +89,7 @@ public class OneBotClient extends WebSocketClient {
     public void onOpen(ServerHandshake handshake) {
         plugin.getLogger().info("[Chat2QQ] OneBot 客户端已连接 (" + getURI() + ")");
         preloadGroupNames();
+        querySelfInfo();
     }
 
     @Override
@@ -116,55 +103,40 @@ public class OneBotClient extends WebSocketClient {
         }
         if (json == null) return;
 
-        // ---- 1) API 调用响应 (echo) ----
+        // ---- 1) 动作响应 (带 echo) ----
         if (json.has("echo") && !json.get("echo").isJsonNull()) {
-            String echo = json.get("echo").getAsString();
-            CompletableFuture<JsonObject> future = pendingRequests.remove(echo);
-            if (future != null) {
-                String status = json.has("status") && !json.get("status").isJsonNull()
-                        ? json.get("status").getAsString() : "";
-                if ("ok".equals(status)) {
-                    future.complete(json);
-                } else {
-                    String errMsg = json.has("msg") && !json.get("msg").isJsonNull()
-                            ? json.get("msg").getAsString() : "未知错误";
-                    future.completeExceptionally(new RuntimeException("OneBot API 错误: " + errMsg));
-                }
-            }
+            handleActionResponse(json);
             return;
         }
 
         // ---- 2) 事件推送 ----
-        String postType = json.has("post_type") ? json.get("post_type").getAsString() : null;
-        if (postType == null) return;
-
-        switch (postType) {
+        switch (getString(json, "type", "")) {
             case "message":
                 handleMessage(json);
                 break;
             case "notice":
                 handleNotice(json);
                 break;
-            case "meta_event":
+            case "meta":
                 handleMetaEvent(json);
                 break;
             default:
-                // 忽略未知类型
+                // 忽略 request 等未知类型
         }
     }
 
     @Override
     public void onClose(int code, String reason, boolean remote) {
-        // 失效旧实例的回调
-        if (this != INSTANCE) return;
-
-        plugin.getLogger().warning("[Chat2QQ] OneBot 连接已关闭 (code=" + code + ", reason=" + reason + ", remote=" + remote + ")");
-
-        // 使所有待处理请求异常完成
+        // 旧实例也要补全在途请求, 避免 reload 时悬挂
         for (CompletableFuture<JsonObject> future : pendingRequests.values()) {
             future.completeExceptionally(new java.io.IOException("OneBot 连接已关闭"));
         }
         pendingRequests.clear();
+
+        // 失效旧实例的回调不再重连
+        if (this != INSTANCE) return;
+
+        plugin.getLogger().warning("[Chat2QQ] OneBot 连接已关闭 (code=" + code + ", reason=" + reason + ", remote=" + remote + ")");
 
         // 自动重连（未调用 closeClient() 时）。连接失败时 remote 可能为 false，也需要重试。
         if (reconnectEnabled && shouldReconnect) {
@@ -204,16 +176,17 @@ public class OneBotClient extends WebSocketClient {
         return isOpen();
     }
 
-    // ==================== 消息发送 ====================
+    // ==================== 动作调用 ====================
 
     /**
-     * 发送群消息 (send_group_msg)
-     * @param groupId 群号
+     * 发送群消息 (send_message)
+     * @param groupId 群号或 group_openid
      * @param message 文本消息
      * @return CompletableFuture，完成时为服务器返回的完整 JSON
      */
-    public CompletableFuture<String> sendGroupMessage(long groupId, String message) {
+    public CompletableFuture<String> sendGroupMessage(String groupId, String message) {
         JsonObject params = new JsonObject();
+        params.addProperty("detail_type", "group");
         params.addProperty("group_id", groupId);
 
         JsonArray messageArray = new JsonArray();
@@ -225,7 +198,7 @@ public class OneBotClient extends WebSocketClient {
         messageArray.add(textSegment);
         params.add("message", messageArray);
 
-        return sendAction("send_group_msg", params).thenApply(JsonObject::toString);
+        return sendAction("send_message", params).thenApply(JsonObject::toString);
     }
 
     private CompletableFuture<JsonObject> sendAction(String action, JsonObject params) {
@@ -249,6 +222,25 @@ public class OneBotClient extends WebSocketClient {
         return future;
     }
 
+    /** 解析动作响应: status/retcode/data/message/echo */
+    private void handleActionResponse(JsonObject json) {
+        String echo = getString(json, "echo", "");
+        CompletableFuture<JsonObject> future = pendingRequests.remove(echo);
+        if (future == null) {
+            return;
+        }
+
+        int retcode = json.has("retcode") && !json.get("retcode").isJsonNull() ? json.get("retcode").getAsInt() : 0;
+        if (retcode == 0 && !"failed".equals(getString(json, "status", ""))) {
+            future.complete(json);
+            return;
+        }
+
+        String reason = getString(json, "message", "");
+        future.completeExceptionally(new RuntimeException(
+                "OneBot 动作失败 (" + retcode + "): " + (reason.isEmpty() ? "未知错误" : reason)));
+    }
+
     private void preloadGroupNames() {
         sendAction("get_group_list", new JsonObject()).thenAccept(response -> {
             JsonArray data = getDataArray(response);
@@ -268,13 +260,30 @@ public class OneBotClient extends WebSocketClient {
         });
     }
 
-    private CompletableFuture<String> getGroupName(long groupId, JsonObject eventJson) {
-        String eventGroupName = getString(eventJson, "group_name", null);
+    private void querySelfInfo() {
+        sendAction("get_self_info", new JsonObject()).thenAccept(response -> {
+            JsonObject data = getDataObject(response);
+            if (data == null) {
+                return;
+            }
+            plugin.getLogger().info("[Chat2QQ] 已连接机器人 " + getString(data, "user_name", "?")
+                    + " (" + getString(data, "user_id", "?") + ")");
+        }).exceptionally(ex -> {
+            plugin.getLogger().warning("[Chat2QQ] OneBot 获取自身信息失败: " + ex.getMessage());
+            return null;
+        });
+    }
+
+    /** 群名: 事件扩展字段优先, 其次缓存, 最后 get_group_info */
+    private CompletableFuture<String> resolveGroupName(String groupId, String eventGroupName) {
         if (eventGroupName != null && !eventGroupName.isEmpty()) {
             groupNameCache.put(groupId, eventGroupName);
             return CompletableFuture.completedFuture(eventGroupName);
         }
+        return getGroupName(groupId);
+    }
 
+    private CompletableFuture<String> getGroupName(String groupId) {
         String cached = groupNameCache.get(groupId);
         if (cached != null) {
             return CompletableFuture.completedFuture(cached);
@@ -282,7 +291,6 @@ public class OneBotClient extends WebSocketClient {
 
         JsonObject params = new JsonObject();
         params.addProperty("group_id", groupId);
-        params.addProperty("no_cache", false);
         return sendAction("get_group_info", params).thenApply(response -> {
             JsonObject data = getDataObject(response);
             if (data == null) {
@@ -300,164 +308,62 @@ public class OneBotClient extends WebSocketClient {
 
     /** message/group */
     private void handleMessage(JsonObject json) {
-        if (!json.has("message_type") || !"group".equals(json.get("message_type").getAsString())) {
+        if (!"group".equals(getString(json, "detail_type", ""))) {
             return; // 只处理群消息
         }
 
-        long botID = json.get("self_id").getAsLong();
-        long groupID = json.get("group_id").getAsLong();
-        long userID = json.get("user_id").getAsLong();
+        String botID = getString(json.getAsJsonObject("self"), "user_id", "");
+        String groupID = getString(json, "group_id", "");
+        String userID = getString(json, "user_id", "");
 
-        // sender
-        JsonObject sender = json.getAsJsonObject("sender");
-        String nickname = sender != null && sender.has("nickname") ? sender.get("nickname").getAsString() : "";
-        String card = sender != null && sender.has("card") ? sender.get("card").getAsString() : "";
-        // role -> permission: member=0, admin=1, owner=2
-        int permission = 0;
-        if (sender != null && sender.has("role")) {
-            String role = sender.get("role").getAsString();
-            if ("admin".equals(role)) permission = 1;
-            else if ("owner".equals(role)) permission = 2;
-        }
-        final int senderPermission = permission;
+        String nickname = getString(json, "qq.nickname", "");
+        String card = getString(json, "qq.card", "");
+        int permission = toPermission(getString(json, "qq.role", "member"));
+        boolean quoted = "true".equalsIgnoreCase(getString(json, "qq.quoted", ""));
+        String quoteMessage = FaceText.replaceTags(getString(json, "qq.quote_content", ""), plugin);
 
-        // 消息内容: 优先从 message 段数组拼接(文本更干净, at/图片/表情转为可读文本而非 CQ 码),
-        // 无段数组时回落 raw_message
-        String rawMessage;
-        if (json.has("message") && json.get("message").isJsonArray()) {
-            rawMessage = messageSegmentsToText(json.getAsJsonArray("message"));
-        } else if (json.has("raw_message") && !json.get("raw_message").isJsonNull()) {
-            rawMessage = json.get("raw_message").getAsString();
-        } else {
-            rawMessage = "";
-        }
+        String message = json.has("message") && json.get("message").isJsonArray()
+                ? messageSegmentsToText(json.getAsJsonArray("message"))
+                : getString(json, "alt_message", "");
 
-        long quoteMessageId = extractReplyMessageId(json);
-
-        CompletableFuture<String> groupNameFuture = getGroupName(groupID, json).exceptionally(ex -> {
-            plugin.getLogger().warning("[Chat2QQ] 获取群 " + groupID + " 名称失败, 已使用空群名继续处理该条群消息: " + ex.getMessage());
+        resolveGroupName(groupID, getString(json, "qq.group_name", "")).exceptionally(ex -> {
+            plugin.getLogger().warning("[Chat2QQ] 获取群 " + groupID + " 名称失败, 已使用空群名继续处理该群消息: " + ex.getMessage());
             return "";
-        });
-
-        CompletableFuture<QuoteReply> quoteReplyFuture = getQuoteReply(quoteMessageId).exceptionally(ex -> {
-            plugin.getLogger().warning("[Chat2QQ] 获取引用回复消息 " + quoteMessageId + " 失败, 已不带引用内容继续处理该条群消息: " + ex.getMessage());
-            return QuoteReply.empty();
-        });
-
-        groupNameFuture.thenCombine(quoteReplyFuture, (groupName, quoteReply) -> {
-            callGroupMessageEvent(
-                    botID, groupID, userID,
-                    nickname, card, senderPermission,
-                    rawMessage, groupName,
-                    quoteReply.message, quoteReply.senderId
-            );
-            return null;
-        });
-    }
-
-    private CompletableFuture<QuoteReply> getQuoteReply(long messageId) {
-        if (messageId <= 0) {
-            return CompletableFuture.completedFuture(QuoteReply.empty());
-        }
-
-        JsonObject params = new JsonObject();
-        params.addProperty("message_id", messageId);
-        return sendAction("get_msg", params).thenApply(response -> {
-            JsonObject data = getDataObject(response);
-            if (data == null) {
-                throw new IllegalStateException("get_msg 响应缺少 data");
-            }
-
-            String message = extractMessageText(data);
-            long senderId = extractSenderId(data);
-            return new QuoteReply(message, senderId);
-        });
-    }
-
-    private long extractReplyMessageId(JsonObject eventJson) {
-        JsonElement message = eventJson.get("message");
-        if (message == null || message.isJsonNull()) {
-            return 0L;
-        }
-
-        if (message.isJsonArray()) {
-            for (JsonElement segment : message.getAsJsonArray()) {
-                if (!segment.isJsonObject()) {
-                    continue;
-                }
-                JsonObject segmentObject = segment.getAsJsonObject();
-                if (!"reply".equals(getString(segmentObject, "type", ""))) {
-                    continue;
-                }
-                JsonObject data = segmentObject.getAsJsonObject("data");
-                long id = getLong(data, "id");
-                if (id > 0) {
-                    return id;
-                }
-            }
-            return 0L;
-        }
-
-        if (message.isJsonPrimitive()) {
-            Matcher matcher = CQ_REPLY_ID_PATTERN.matcher(message.getAsString());
-            if (matcher.find()) {
-                try {
-                    return Long.parseLong(matcher.group(1));
-                } catch (NumberFormatException ignored) {
-                    return 0L;
-                }
-            }
-        }
-
-        return 0L;
-    }
-
-    private void callGroupMessageEvent(long botID, long groupID, long userID, String nickname, String card,
-                                       int permission, String rawMessage, String groupName,
-                                       String quoteMessage, long quoteSenderID) {
-        callEvent(new OneBotGroupMessageEvent(
+        }).thenAccept(groupName -> callEvent(new OneBotGroupMessageEvent(
                 botID, groupID, userID,
                 nickname, card, permission,
-                rawMessage, groupName,
-                quoteMessage, quoteSenderID
-        ));
+                message, groupName, quoted, quoteMessage
+        )));
     }
 
     /** notice/* */
     private void handleNotice(JsonObject json) {
-        String noticeType = json.has("notice_type") ? json.get("notice_type").getAsString() : "";
-        long botID = getLong(json, "self_id");
+        String detailType = getString(json, "detail_type", "");
+        String botID = getString(json.getAsJsonObject("self"), "user_id", "");
+        String groupID = getString(json, "group_id", "");
+        String userID = getString(json, "user_id", "");
 
-        switch (noticeType) {
-            case "group_increase": {
-                long groupID = json.get("group_id").getAsLong();
-                long userID = json.get("user_id").getAsLong();
+        switch (detailType) {
+            case "group_member_increase":
                 callEvent(new OneBotMemberJoinEvent(botID, groupID, userID));
                 break;
-            }
-            case "group_decrease": {
-                long groupID = json.get("group_id").getAsLong();
-                long userID = json.get("user_id").getAsLong();
+            case "group_member_decrease":
                 callEvent(new OneBotMemberLeaveEvent(botID, groupID, userID));
                 break;
-            }
-            case "group_card": {
-                long groupID = json.get("group_id").getAsLong();
-                long userID = json.get("user_id").getAsLong();
-                String cardNew = json.has("card_new") && !json.get("card_new").isJsonNull()
-                        ? json.get("card_new").getAsString() : "";
-                // OneBot v11 group_card 不提供旧的昵称字段
-                callEvent(new OneBotMemberCardChangeEvent(botID, groupID, userID, cardNew, ""));
-                break;
-            }
             default:
                 // 忽略其他 notice
         }
     }
 
-    /** meta_event/* (lifecycle/heartbeat 等, 当前无需要处理的事件) */
+    /** meta/connect 打印实现信息, 其余元事件忽略 */
     private void handleMetaEvent(JsonObject json) {
-        // 忽略所有元事件
+        if (!"connect".equals(getString(json, "detail_type", ""))) {
+            return;
+        }
+        JsonObject version = json.getAsJsonObject("version");
+        plugin.getLogger().info("[Chat2QQ] OneBot 实现: " + getString(version, "impl", "?")
+                + " " + getString(version, "version", "?")
+                + " (协议 " + getString(version, "onebot_version", "?") + ")");
     }
 
     /** 在 Bukkit 主线程调用事件 */
@@ -468,33 +374,31 @@ public class OneBotClient extends WebSocketClient {
 
     // ==================== 工具方法 ====================
 
-    /** 将 OneBot v11 message 段数组转换为纯文本 */
-    private static String messageSegmentsToText(JsonArray segments) {
+    /** 将 OneBot 12 消息段数组渲染为纯文本 */
+    private String messageSegmentsToText(JsonArray segments) {
         StringBuilder sb = new StringBuilder();
-        for (JsonElement seg : segments) {
-            JsonObject obj = seg.getAsJsonObject();
-            String type = obj.get("type").getAsString();
-            JsonObject data = obj.getAsJsonObject("data");
+        for (JsonElement element : segments) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject segment = element.getAsJsonObject();
+            String type = getString(segment, "type", "");
+            JsonObject data = segment.getAsJsonObject("data");
 
             switch (type) {
                 case "text":
-                    if (data != null && data.has("text")) {
-                        sb.append(data.get("text").getAsString());
-                    }
+                    sb.append(getString(data, "text", ""));
                     break;
-                case "at":
-                    if (data != null && data.has("qq")) {
-                        sb.append("@").append(data.get("qq").getAsString());
-                    }
+                case "mention": {
+                    String name = getString(data, "name", "");
+                    sb.append("@").append(name.isEmpty() ? "成员" : name);
                     break;
-                case "face":
-                    sb.append("[表情]");
-                    break;
+                }
                 case "image":
                     sb.append("[图片]");
                     break;
-                case "reply":
-                    // 引用标记，不添加到文本
+                case "face":
+                    sb.append(FaceText.render(getString(data, "name", ""), plugin));
                     break;
                 default:
                     sb.append("[").append(type).append("]");
@@ -504,15 +408,23 @@ public class OneBotClient extends WebSocketClient {
         return sb.toString();
     }
 
+    /** qq.role -> permission: member=0, admin=1, owner=2 */
+    private static int toPermission(String role) {
+        if ("owner".equals(role)) return 2;
+        if ("admin".equals(role)) return 1;
+        return 0;
+    }
+
     private String cacheGroupName(JsonObject groupInfo) {
-        if (groupInfo == null || !groupInfo.has("group_id") || !groupInfo.has("group_name")) {
+        if (groupInfo == null) {
             return null;
         }
-        long groupId = groupInfo.get("group_id").getAsLong();
+        String groupId = getString(groupInfo, "group_id", "");
         String groupName = getString(groupInfo, "group_name", null);
-        if (groupName != null) {
-            groupNameCache.put(groupId, groupName);
+        if (groupId.isEmpty() || groupName == null) {
+            return null;
         }
+        groupNameCache.put(groupId, groupName);
         return groupName;
     }
 
@@ -534,65 +446,7 @@ public class OneBotClient extends WebSocketClient {
         if (json == null || !json.has(key) || json.get(key).isJsonNull()) {
             return defaultValue;
         }
-        return json.get(key).getAsString();
-    }
-
-    private static long getLong(JsonObject json, String key) {
-        if (json == null || !json.has(key) || json.get(key).isJsonNull()) {
-            return 0L;
-        }
-        try {
-            return json.get(key).getAsLong();
-        } catch (NumberFormatException | UnsupportedOperationException e) {
-            return 0L;
-        }
-    }
-
-    private static String extractMessageText(JsonObject messageObject) {
-        JsonElement message = messageObject.get("message");
-        if (message != null && !message.isJsonNull()) {
-            if (message.isJsonArray()) {
-                return messageSegmentsToText(message.getAsJsonArray());
-            }
-            if (message.isJsonPrimitive()) {
-                return stripCQCode(message.getAsString()).trim();
-            }
-        }
-
-        String rawMessage = getString(messageObject, "raw_message", null);
-        if (rawMessage != null) {
-            return stripCQCode(rawMessage).trim();
-        }
-        return null;
-    }
-
-    private static long extractSenderId(JsonObject messageObject) {
-        JsonObject sender = messageObject.getAsJsonObject("sender");
-        long senderId = getLong(sender, "user_id");
-        if (senderId > 0) {
-            return senderId;
-        }
-        return getLong(messageObject, "user_id");
-    }
-
-    private static String stripCQCode(String message) {
-        if (message == null) {
-            return "";
-        }
-        return message.replaceAll("\\[CQ:[^]]+]", "");
-    }
-
-    private static final class QuoteReply {
-        private final String message;
-        private final long senderId;
-
-        private QuoteReply(String message, long senderId) {
-            this.message = message;
-            this.senderId = senderId;
-        }
-
-        private static QuoteReply empty() {
-            return new QuoteReply(null, 0L);
-        }
+        JsonElement element = json.get(key);
+        return element.isJsonPrimitive() ? element.getAsString() : defaultValue;
     }
 }

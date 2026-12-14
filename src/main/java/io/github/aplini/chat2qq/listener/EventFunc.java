@@ -19,7 +19,7 @@ public class EventFunc implements Listener {
     }
 
     // 群成员 复用
-    public void FuncMember(String eventNameInConfig, Long groupID){
+    public void FuncMember(String eventNameInConfig, String groupID){
         // 如果不是配置中的群
         if(! isGroupInConfig(plugin, "aplini.event-func", groupID)){
             return;
@@ -34,17 +34,17 @@ public class EventFunc implements Listener {
             }
             // 发送消息
             else if(funcConfig.get("message-text") != null){
-                Long messageGroupID = funcConfig.get("message-group") != null ? Long.valueOf(String.valueOf(funcConfig.get("message-group"))) : groupID;
-                sendToGroup(plugin, messageGroupID, String.valueOf(funcConfig.get("message-text")));
+                String messageGroupID = funcConfig.get("message-group") != null ? String.valueOf(funcConfig.get("message-group")) : groupID;
+                sendToGroup(messageGroupID, String.valueOf(funcConfig.get("message-text")));
             }
         }
     }
     @EventHandler // 成员加入
     public void onOneBotMemberJoinEvent(OneBotMemberJoinEvent e) {
-        FuncMember("MiraiMemberJoinEvent", e.getGroupID());
+        FuncMember("group_member_increase", e.getGroupID());
     }
     @EventHandler // 成员退出
     public void onOneBotMemberLeaveEvent(OneBotMemberLeaveEvent e) {
-        FuncMember("MiraiMemberLeaveEvent", e.getGroupID());
+        FuncMember("group_member_decrease", e.getGroupID());
     }
 }

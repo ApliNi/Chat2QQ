@@ -76,7 +76,7 @@ public class onAutoResponseMessage implements Listener {
             sendMessage = sendMessage.replaceAll("§[a-z0-9]", "");
 
             // 发送消息
-            sendToGroup(plugin, e.getGroupID(), sendMessage);
+            sendToGroup(e.getGroupID(), sendMessage);
 
         });
     }

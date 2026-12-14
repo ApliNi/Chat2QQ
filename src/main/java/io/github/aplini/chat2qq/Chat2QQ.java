@@ -1,6 +1,5 @@
 package io.github.aplini.chat2qq;
 
-import io.github.aplini.chat2qq.bot.onCardChange;
 import io.github.aplini.chat2qq.listener.*;
 import io.github.aplini.chat2qq.onebot.OneBotClient;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -10,76 +9,31 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabExecutor;
-import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.configuration.file.FileConfiguration;
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 
-import java.io.File;
-import java.io.IOException;
-import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
 import static io.github.aplini.chat2qq.utils.Util.sendToGroup;
 
 public class Chat2QQ extends JavaPlugin implements Listener, CommandExecutor, TabExecutor {
     public static Chat2QQ plugin;
-    // Map<群号, Map<QQ号, 名称>>
-    public static Map<Long, Map<Long, String>> group_cache_all = new HashMap<>();
-
-    public static File tempFile = new File("./plugins/Chat2QQ/temp.yml");
-    public static FileConfiguration temp;
 
     @Override // 加载插件
     public void onLoad() {
         plugin = this;
         plugin.saveDefaultConfig();
         plugin.reloadConfig();
-
-        readTempData();
-    }
-
-    public static void readTempData() {
-        temp = YamlConfiguration.loadConfiguration(tempFile);
-        if(plugin.getConfig().getBoolean("aplini.player-cache.enabled", true) && temp.get("group_cache_all") != null){
-            ConfigurationSection outerSection = temp.getConfigurationSection("group_cache_all");
-            for (String groupIdStr : outerSection.getKeys(false)) {
-                ConfigurationSection playerSection = outerSection.getConfigurationSection(groupIdStr);
-                Map<Long, String> playerMap = playerSection.getKeys(false).stream().collect(Collectors.toMap(Long::parseLong, playerSection::getString));
-                group_cache_all.put(Long.parseLong(groupIdStr), playerMap);
-            }
-        }
-    }
-
-    public static boolean saveTempLock = false;
-    public static void saveTempData() {
-        if(saveTempLock) return;
-        saveTempLock = true;
-        CompletableFuture.runAsync(() -> {
-            try {
-                TimeUnit.MILLISECONDS.sleep(3000);
-                temp.set("group_cache_all", group_cache_all);
-                temp.save(tempFile);
-            } catch (InterruptedException | IOException ex) {
-                throw new RuntimeException(ex);
-            } finally {
-                saveTempLock = false;
-            }
-        });
     }
 
     @Override // 启用插件
     public void onEnable() {
 
         // 注册事件
-
-        // 群成员修改名片 :: 群成员缓存
-        Bukkit.getPluginManager().registerEvents(new onCardChange(), this);
 
         // 群成员发送消息
         Bukkit.getPluginManager().registerEvents(new onGroupMessage(this), this);
@@ -110,18 +64,17 @@ public class Chat2QQ extends JavaPlugin implements Listener, CommandExecutor, Ta
         // bStats
         new Metrics(this, 17587);
 
-        // 检查 run-command 模块是否仍在使用旧数值权限配置
-        for (int i = 0; i <= 2; i++) {
-            String oldKey = "aplini.run-command.group.permission_" + i;
-            if (getConfig().isList(oldKey) && !getConfig().getStringList(oldKey).isEmpty()) {
-                getLogger().warning("[Chat2QQ] 检测到旧权限配置 " + oldKey + ", 建议迁移为 aplini.run-command.group.owner/admin/member 等原生字符串角色名");
-            }
-        }
-
         // OneBot 客户端
-        OneBotClient.INSTANCE = new OneBotClient();
-        OneBotClient.INSTANCE.connect(this,
-                getConfig().getString("OneBot.host", "ws://127.0.0.1:3003"),
+        connectOneBot();
+    }
+
+    // 连接 OneBot 12 实现端, 重连时先关闭旧连接
+    private void connectOneBot() {
+        if (OneBotClient.INSTANCE != null) {
+            OneBotClient.INSTANCE.closeClient();
+        }
+        OneBotClient.start(this,
+                getConfig().getString("OneBot.host", "ws://127.0.0.1:30030"),
                 getConfig().getString("OneBot.token", ""),
                 getConfig().getInt("OneBot.retry-time", 10));
     }
@@ -182,9 +135,9 @@ public class Chat2QQ extends JavaPlugin implements Listener, CommandExecutor, Ta
             }
 
             // 发送到群
-            getConfig().getLongList(
+            getConfig().getStringList(
                             getConfig().getBoolean("aplini.qchat.use-general-group-ids", true)? "general.group-ids" : "aplini.qchat.group-ids")
-                    .forEach(gid -> sendToGroup(this, gid, formatText));
+                    .forEach(groupID -> sendToGroup(groupID, formatText));
         }
 
         else if(command.getName().equalsIgnoreCase("chat2qq")){
@@ -196,7 +149,6 @@ public class Chat2QQ extends JavaPlugin implements Listener, CommandExecutor, Ta
                 sender.sendMessage("指令列表: ");
                 sender.sendMessage("  - /qchat <消息> §7- 发送一条消息到QQ群中");
                 sender.sendMessage("  - /chat2qq reload §7- 重载配置");
-                sender.sendMessage("  - /chat2qq outgroupcacheall §7- 打印群成员缓存数据");
                 return true;
             }
             else if(args[0].equalsIgnoreCase("reload")){
@@ -207,25 +159,9 @@ public class Chat2QQ extends JavaPlugin implements Listener, CommandExecutor, Ta
                 reloadConfig();
 
                 // 断开旧连接，使用新配置重新连接 OneBot
-                if (OneBotClient.INSTANCE != null) {
-                    OneBotClient.INSTANCE.closeClient();
-                }
-                OneBotClient.INSTANCE = new OneBotClient();
-                OneBotClient.INSTANCE.connect(
-                        this,
-                        getConfig().getString("OneBot.host", "ws://127.0.0.1:3003"),
-                        getConfig().getString("OneBot.token", ""),
-                        getConfig().getInt("OneBot.retry-time", 10));
+                connectOneBot();
 
                 sender.sendMessage("§f[§7Chat2QQ§f] §7已重载配置");
-                return true;
-            }
-            else if(args[0].equalsIgnoreCase("outgroupcacheall")){
-                if(! sender.hasPermission("chat2qq.command.chat2qq")){
-                    sender.sendMessage("§f[§7Chat2QQ§f] §7没有权限");
-                    return false;
-                }
-                sender.sendMessage("§f[§7Chat2QQ§f] §7群成员缓存: \n" + group_cache_all);
                 return true;
             }
         }
@@ -239,7 +175,6 @@ public class Chat2QQ extends JavaPlugin implements Listener, CommandExecutor, Ta
             if (args.length == 1) {
                 List<String> list = new ArrayList<>();
                 list.add("reload"); // 重载配置
-                list.add("outgroupcacheall"); // 打印群成员缓存数据
                 return list;
             }
         }
