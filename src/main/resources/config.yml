@@ -23,7 +23,6 @@ general:
       - '#'
 
   # QQ群消息广播到游戏内聊天的格式 格式化代码: §
-  # %groupname% - 群名称
   # %nick% - 发送者群名片
   # %regex_nick% - 使用正则匹配到的名称, 需要开启 aplini.cleanup-name 模块
   # %message% - 消息内容, 支持预处理模块 aplini.pretreatment

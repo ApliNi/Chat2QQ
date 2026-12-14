@@ -5,7 +5,7 @@
 - **🚧 说明**
   - [ApliNi/Chat2QQ](https://github.com/ApliNi/Chat2QQ) 是包含 [DreamVoid/Chat2QQ](https://github.com/DreamVoid/Chat2QQ) 几乎所有功能的插件, 经过重写并添加了许多功能.
   - v3 版本无需 MiraiMC 等依赖插件, 使用 OneBot 12 协议 (正向 WebSocket) 作为客户端连接实现端, 例如 [qq2one](https://github.com/ApliNi/qq2one).
-  - 使用的动作: `send_message` / `get_group_info` / `get_group_list` / `get_self_info`; 群号与用户 ID 均为字符串, 用户 ID 为 openid.
+  - 使用的动作: `send_message` / `get_self_info`; 群号与用户 ID 均为字符串, 用户 ID 为 openid.
 <p></p>
 
 - **📦 下载**
@@ -101,7 +101,6 @@ general:
       - '#'
 
   # QQ群消息广播到游戏内聊天的格式 格式化代码: §
-  # %groupname% - 群名称
   # %nick% - 发送者群名片
   # %regex_nick% - 使用正则匹配到的名称, 需要开启 aplini.cleanup-name 模块
   # %message% - 消息内容, 支持预处理模块 aplini.pretreatment

@@ -31,7 +31,6 @@ public class OneBotClient extends WebSocketClient {
 
     private final Gson gson = new Gson();
     private final ConcurrentHashMap<String, CompletableFuture<JsonObject>> pendingRequests = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, String> groupNameCache = new ConcurrentHashMap<>();
 
     private Chat2QQ plugin;
     private String token;
@@ -88,7 +87,6 @@ public class OneBotClient extends WebSocketClient {
     @Override
     public void onOpen(ServerHandshake handshake) {
         plugin.getLogger().info("[Chat2QQ] OneBot 客户端已连接 (" + getURI() + ")");
-        preloadGroupNames();
         querySelfInfo();
     }
 
@@ -241,25 +239,6 @@ public class OneBotClient extends WebSocketClient {
                 "OneBot 动作失败 (" + retcode + "): " + (reason.isEmpty() ? "未知错误" : reason)));
     }
 
-    private void preloadGroupNames() {
-        sendAction("get_group_list", new JsonObject()).thenAccept(response -> {
-            JsonArray data = getDataArray(response);
-            if (data == null) {
-                return;
-            }
-            for (JsonElement element : data) {
-                if (!element.isJsonObject()) {
-                    continue;
-                }
-                cacheGroupName(element.getAsJsonObject());
-            }
-            plugin.getLogger().info("[Chat2QQ] OneBot 群名称缓存完成, 已缓存 " + groupNameCache.size() + " 个群");
-        }).exceptionally(ex -> {
-            plugin.getLogger().warning("[Chat2QQ] OneBot 获取群列表失败: " + ex.getMessage());
-            return null;
-        });
-    }
-
     private void querySelfInfo() {
         sendAction("get_self_info", new JsonObject()).thenAccept(response -> {
             JsonObject data = getDataObject(response);
@@ -271,36 +250,6 @@ public class OneBotClient extends WebSocketClient {
         }).exceptionally(ex -> {
             plugin.getLogger().warning("[Chat2QQ] OneBot 获取自身信息失败: " + ex.getMessage());
             return null;
-        });
-    }
-
-    /** 群名: 事件扩展字段优先, 其次缓存, 最后 get_group_info */
-    private CompletableFuture<String> resolveGroupName(String groupId, String eventGroupName) {
-        if (eventGroupName != null && !eventGroupName.isEmpty()) {
-            groupNameCache.put(groupId, eventGroupName);
-            return CompletableFuture.completedFuture(eventGroupName);
-        }
-        return getGroupName(groupId);
-    }
-
-    private CompletableFuture<String> getGroupName(String groupId) {
-        String cached = groupNameCache.get(groupId);
-        if (cached != null) {
-            return CompletableFuture.completedFuture(cached);
-        }
-
-        JsonObject params = new JsonObject();
-        params.addProperty("group_id", groupId);
-        return sendAction("get_group_info", params).thenApply(response -> {
-            JsonObject data = getDataObject(response);
-            if (data == null) {
-                throw new IllegalStateException("get_group_info 响应缺少 data");
-            }
-            String groupName = cacheGroupName(data);
-            if (groupName == null || groupName.isEmpty()) {
-                throw new IllegalStateException("get_group_info 响应缺少 group_name");
-            }
-            return groupName;
         });
     }
 
@@ -326,14 +275,11 @@ public class OneBotClient extends WebSocketClient {
                 ? messageSegmentsToText(json.getAsJsonArray("message"))
                 : getString(json, "alt_message", "");
 
-        resolveGroupName(groupID, getString(json, "qq.group_name", "")).exceptionally(ex -> {
-            plugin.getLogger().warning("[Chat2QQ] 获取群 " + groupID + " 名称失败, 已使用空群名继续处理该群消息: " + ex.getMessage());
-            return "";
-        }).thenAccept(groupName -> callEvent(new OneBotGroupMessageEvent(
+        callEvent(new OneBotGroupMessageEvent(
                 botID, groupID, userID,
                 nickname, card, permission,
-                message, groupName, quoted, quoteMessage
-        )));
+                message, quoted, quoteMessage
+        ));
     }
 
     /** notice/* */
@@ -415,31 +361,11 @@ public class OneBotClient extends WebSocketClient {
         return 0;
     }
 
-    private String cacheGroupName(JsonObject groupInfo) {
-        if (groupInfo == null) {
-            return null;
-        }
-        String groupId = getString(groupInfo, "group_id", "");
-        String groupName = getString(groupInfo, "group_name", null);
-        if (groupId.isEmpty() || groupName == null) {
-            return null;
-        }
-        groupNameCache.put(groupId, groupName);
-        return groupName;
-    }
-
     private static JsonObject getDataObject(JsonObject response) {
         if (response == null || !response.has("data") || response.get("data").isJsonNull() || !response.get("data").isJsonObject()) {
             return null;
         }
         return response.getAsJsonObject("data");
-    }
-
-    private static JsonArray getDataArray(JsonObject response) {
-        if (response == null || !response.has("data") || response.get("data").isJsonNull() || !response.get("data").isJsonArray()) {
-            return null;
-        }
-        return response.getAsJsonArray("data");
     }
 
     private static String getString(JsonObject json, String key, String defaultValue) {

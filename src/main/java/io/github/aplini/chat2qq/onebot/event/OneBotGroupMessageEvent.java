@@ -16,14 +16,13 @@ public class OneBotGroupMessageEvent extends Event {
     private final String senderNameCard;
     private final int senderPermission;   // member=0, admin=1, owner=2
     private final String message;
-    private final String groupName;
     private final boolean quoted;
     private final String quoteMessage;
 
     public OneBotGroupMessageEvent(
             String botID, String groupID, String senderID,
             String senderName, String senderNameCard, int senderPermission,
-            String message, String groupName, boolean quoted, String quoteMessage
+            String message, boolean quoted, String quoteMessage
     ) {
         this.botID = botID;
         this.groupID = groupID;
@@ -32,7 +31,6 @@ public class OneBotGroupMessageEvent extends Event {
         this.senderNameCard = senderNameCard;
         this.senderPermission = senderPermission;
         this.message = message;
-        this.groupName = groupName;
         this.quoted = quoted;
         this.quoteMessage = quoteMessage;
     }
@@ -82,11 +80,6 @@ public class OneBotGroupMessageEvent extends Event {
     /** 消息内容 (由消息段数组渲染, 无段数组时使用 alt_message) */
     public String getMessage() {
         return message;
-    }
-
-    /** 群名称 (来自 get_group_info, 可能为空) */
-    public String getGroupName() {
-        return groupName;
     }
 
     /** 是否为引用回复消息 (qq.quoted) */

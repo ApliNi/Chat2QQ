@@ -123,7 +123,6 @@ public class renderGroupMessage {
 
         String message3 = message[3];
         message[3] = message2_config_path
-                .replace("%groupname%",e.getGroupName())
                 .replace("%nick%",name)
                 .replace("%regex_nick%", cleanupName(plugin, name)) // aplini.cleanup-name
                 .replace("%_reply_%", getReplyVar(plugin, e))
